@@ -17,6 +17,10 @@ from moniepoint.event_store import (
 from moniepoint.orders import confirm_order_payment
 from dotenv import load_dotenv
 
+#whatsapp
+from whatsapp.client import send_text_message
+from ai.reply import get_whatsapp_reply
+
 load_dotenv()
 
 """
@@ -181,7 +185,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
         else:
             self.send_json(403, {"error": "Verification failed"})
 
-    #Send Moniepoint Request!
+    #Send whatsapp Request!
     def handle_whatsapp_webhook(self):
         try:
             content_length = int(self.headers.get("Content-Length", 0))
@@ -194,8 +198,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
                #Use Meta app secret here
             app_secret = os.environ.get("META_APP_SECRET")
-            print("MODE:", app_secret)
-      
+           
             if not app_secret:
                 self.send_json(500, {"error": "Meta app secret not configured"})
                 return
@@ -229,6 +232,17 @@ class WebhookHandler(BaseHTTPRequestHandler):
                             print("From:", sender)
                             print("Message:", message_text)
 
+                        #Send something back to the user
+
+                            try:
+                                reply = get_whatsapp_reply(sender, message_text)
+
+                                send_text_message(sender, reply)
+
+                                print("Reply sent:", reply)
+
+                            except Exception as error:
+                                print("AI response error:", error)
             self.send_json(200, {"received": True})
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
             self.send_json(400, {"error": "Invalid request body"})

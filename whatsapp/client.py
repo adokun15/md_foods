@@ -9,8 +9,6 @@ ACCESS_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN")
 PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
 API_VERSION = os.getenv("WHATSAPP_API_VERSION")
 
-# {'messaging_product': 'whatsapp', 'contacts': [{'input': '2348129584035', 'wa_id': '2348129584035'}], 'messages': [{'id': 'wamid.HBgNMjM0ODEyOTU4NDAzNRUCABEYEkI5MjBBMEZBQjVEMzhFOEY0MgA='}]}
-
 def send_text_message(recipient, message):
     if not ACCESS_TOKEN or not PHONE_NUMBER_ID or not API_VERSION:
         raise ValueError("Missing WhatsApp API configuration")
