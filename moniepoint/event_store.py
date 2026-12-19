@@ -50,14 +50,7 @@ def initialize_database():
                 created_at TEXT NOT NULL
             )
             """)
-        #Prevent duplicate order
-        connection.execute("""
-            CREATE UNIQUE INDEX IF NOT EXISTS
-            idx_orders_payment_transaction_reference
-            ON orders(payment_transaction_reference)
-            WHERE payment_transaction_reference IS NOT NULL
-        """)
-        
+
         #List comprehension: second element.
         columns = [
                 row[1]
@@ -69,6 +62,41 @@ def initialize_database():
                     ALTER TABLE orders
                     ADD COLUMN payment_transaction_reference TEXT
         """)
+        
+        #Prevent duplicate order
+        connection.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS
+            idx_orders_payment_transaction_reference
+            ON orders(payment_transaction_reference)
+            WHERE payment_transaction_reference IS NOT NULL
+        """)
+
+         # Individual items belonging to an order.
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS order_items (
+                item_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_id INTEGER NOT NULL,
+                item_name TEXT NOT NULL,
+                quantity INTEGER NOT NULL,
+                unit TEXT NOT NULL,
+                protein_name TEXT,
+                unit_price INTEGER NOT NULL,
+                line_total INTEGER NOT NULL, 
+                FOREIGN KEY (order_id)
+                    REFERENCES orders(order_id)
+            )
+        """)
+        columns = [
+        row[1]
+        for row in connection.execute(
+            "PRAGMA table_info(order_items)"
+        ).fetchall()
+    ]
+
+        if "protein_name" not in columns:
+            connection.execute(
+                "ALTER TABLE order_items ADD COLUMN protein_name TEXT"
+            )
 
 def save_event(event_id, event_type, payload):
     with sqlite3.connect(DATABASE) as connection:
