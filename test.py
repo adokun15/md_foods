@@ -15,6 +15,10 @@ import urllib.error
 #Db
 from moniepoint.event_store import initialize_database
 
+#Whatsapp
+from whatsapp.client import send_text_message
+
+
 #AI
 from google import genai
 from google.genai import types
@@ -334,3 +338,17 @@ def random_query_for_single_order():
         print(row)
 
     connection.close()
+
+#Send Whatsapp message
+def send_whatsapp_text():
+
+    recipient = "2348129584035"  # Replace with your test number
+
+    result = send_text_message(
+        recipient,
+        "Hello! This is MD Foods. WhatsApp integration is working!"
+    )
+
+    print(result)
+
+send_whatsapp_text()

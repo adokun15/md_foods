@@ -4,6 +4,10 @@ import hmac
 import hashlib
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# Meta sends these as query parameters.
+from urllib.parse import urlparse, parse_qs
+
 from moniepoint.event_store import (
     initialize_database,
     save_event,
@@ -11,6 +15,14 @@ from moniepoint.event_store import (
 )
 
 from moniepoint.orders import confirm_order_payment
+from dotenv import load_dotenv
+
+load_dotenv()
+
+"""
+NOTICE: ALWAYS RESTART SCRIPT AFTER EVERY CHANGES!
+"""
+
 class WebhookHandler(BaseHTTPRequestHandler):
     def send_json(self, status_code, data):
         response = json.dumps(data).encode("utf-8")
@@ -20,7 +32,12 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(response)
 
+    #fOR moniepoint
     def do_POST(self):
+        if self.path == "/whatsapp/webhook":
+            self.handle_whatsapp_webhook()
+            return
+
         if self.path != "/":
             self.send_json(404, {"error": "Not found"})
             return
@@ -42,8 +59,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
             raw_body = self.rfile.read(content_length)
 
-            #secret = os.environ.get("MONIEPOINT_WEBHOOK_SECRET")
-            secret = "afb48b0acc854161bc2bb4c604e5e60b_178202"
+            secret = os.environ.get("MONIEPOINT_WEBHOOK_SECRET")
             if not secret:
                 self.send_json(500, {"error": "Webhook secret not configured"})
                 return
@@ -141,6 +157,83 @@ class WebhookHandler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
             self.send_json(400, {"error": "Invalid request body"})
 
+    #Verify Meta webhook string: implement late
+    def do_GET(self):
+        parsed_url = urlparse(self.path)
+        if parsed_url.path != "/whatsapp/webhook":
+            self.send_json(404, {"error": "Not found"})
+            return
+        params = parse_qs(urlparse(self.path).query)
+        mode = params.get("hub.mode", [None])[0]
+        token = params.get("hub.verify_token", [None])[0]
+        challenge = params.get("hub.challenge", [None])[0]
+
+        verify_token = os.environ.get("WHATSAPP_VERIFY_TOKEN")
+       
+        if mode == "subscribe" and token == verify_token and challenge:
+            response = challenge.encode("utf-8")
+
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+        else:
+            self.send_json(403, {"error": "Verification failed"})
+
+    #Send Moniepoint Request!
+    def handle_whatsapp_webhook(self):
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+
+            if content_length <= 0 or content_length > 1_000_000:
+                self.send_json(400, {"error": "Invalid request size"})
+                return
+
+            raw_body = self.rfile.read(content_length)
+
+               #Use Meta app secret here
+            app_secret = os.environ.get("META_APP_SECRET")
+            print("MODE:", app_secret)
+      
+            if not app_secret:
+                self.send_json(500, {"error": "Meta app secret not configured"})
+                return
+
+            signature = self.headers.get("X-Hub-Signature-256", "")
+
+            expected_signature = "sha256=" + hmac.new(
+                app_secret.encode("utf-8"),
+                raw_body,
+                hashlib.sha256
+            ).hexdigest()
+
+            if not hmac.compare_digest(expected_signature, signature):
+                self.send_json(401, {"error": "Invalid signature"})
+                return
+
+            payload = json.loads(raw_body.decode("utf-8"))
+        
+            for entry in payload.get("entry", []):
+                for change in entry.get("changes", []):
+                    value = change.get("value", {})
+
+                    for message in value.get("messages", []):
+                        sender = message.get("from")
+                        message_type = message.get("type")
+
+                        if message_type == "text":
+                            message_text = message.get("text", {}).get("body")
+
+                            print("WhatsApp message received:")
+                            print("From:", sender)
+                            print("Message:", message_text)
+
+            self.send_json(200, {"received": True})
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json(400, {"error": "Invalid request body"})
+
+    #Log Webhook
     def log_message(self, format, *args):
         print(f"[Webhook] {format % args}")
 
