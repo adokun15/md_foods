@@ -4,8 +4,13 @@ import hmac
 import hashlib
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from moniepoint.event_store import (
+    initialize_database,
+    save_event,
+    save_transaction
+)
 
-
+from moniepoint.orders import confirm_order_payment
 class WebhookHandler(BaseHTTPRequestHandler):
     def send_json(self, status_code, data):
         response = json.dumps(data).encode("utf-8")
@@ -37,8 +42,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
             raw_body = self.rfile.read(content_length)
 
-            secret = os.environ.get("MONIEPOINT_WEBHOOK_SECRET")
-
+            #secret = os.environ.get("MONIEPOINT_WEBHOOK_SECRET")
+            secret = "afb48b0acc854161bc2bb4c604e5e60b_178202"
             if not secret:
                 self.send_json(500, {"error": "Webhook secret not configured"})
                 return
@@ -64,6 +69,62 @@ class WebhookHandler(BaseHTTPRequestHandler):
                 return
 
             event = json.loads(raw_body.decode("utf-8"))
+            #Db inserts
+            event_type = event.get("eventType", "UNKNOWN")
+            event_id = event.get("eventId")
+            transaction = event.get("data", {})
+
+            #Further de-structure
+            merchant_reference = transaction.get("merchantReference")
+            transaction_reference = transaction.get("transactionReference")
+            amount = transaction.get("amount")
+            status = transaction.get("transactionStatus")
+
+            
+            if not event_id or not event_type:
+                self.send_json(400, {"error": "Invalid event"})
+                return
+
+            is_new_event = save_event(
+                event_id=event_id,
+                event_type=event_type,
+                payload=event
+            )
+
+            #cCOMMENTED OUT TO REMOVE AND ALLOW DUPLICATE RETRIES FROM MONIEPOINT
+           # if not is_new_event:
+            #    self.send_json(200, {
+             #       "received": True,
+             #       "duplicate": True
+              #  })
+               # return
+
+            #Process transaction
+            if transaction_reference:
+                metadata = transaction.get("metaData", {})
+
+                if isinstance(metadata, str):
+                    try:
+                        metadata = json.loads(metadata)
+                    except json.JSONDecodeError:
+                        metadata = {}
+
+                transaction["customerName"] = metadata.get("customerName")
+                transaction["customerPhone"] = metadata.get("customerPhone")
+
+                save_transaction(event_id, transaction)
+            #Process transaction end
+
+            # Confirm order
+            if merchant_reference and transaction_reference:
+                result = confirm_order_payment(
+                    merchant_reference=merchant_reference,
+                    transaction_reference=transaction_reference,
+                    amount=amount,
+                    transaction_status=status
+                )
+
+                print("Payment matching result:", result)
 
             print(
                 "Verified webhook:",
@@ -71,7 +132,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
                 event.get("eventType", "Unknown event")
             )
 
-            self.send_json(200, {"received": True})
+            self.send_json(200, {
+        "received": True,
+        "duplicate": not is_new_event
+    })
+            #self.send_json(200, {"received": True})
 
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
             self.send_json(400, {"error": "Invalid request body"})
@@ -89,6 +154,7 @@ def start_server():
     )
 
     print(f"Webhook server running on port {port}...")
+    initialize_database()
     server.serve_forever()
 
 
